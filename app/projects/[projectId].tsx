@@ -1,10 +1,15 @@
 import * as ImagePicker from "expo-image-picker";
 import { Image } from "expo-image";
 import { Link, useLocalSearchParams } from "expo-router";
+import * as Sharing from "expo-sharing";
+import * as FileSystem from "expo-file-system/legacy";
+import ViewShot from "react-native-view-shot";
+import { useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Card } from "../../components/ui/Card";
 import { ColorSwatchRow } from "../../components/ColorSwatchRow";
 import { ImageThumb } from "../../components/ImageThumb";
+import { ProjectPoster } from "../../components/ProjectPoster";
 import { LIMITS } from "../../constants/limits";
 import { progressOfProject } from "../../features/projects/model";
 import { useProjectsStore } from "../../store/projectsStore";
@@ -15,6 +20,8 @@ export default function ProjectDetailPage() {
   const addProjectColorPhoto = useProjectsStore((s) => s.addProjectColorPhoto);
   const removeProjectColorPhoto = useProjectsStore((s) => s.removeProjectColorPhoto);
   const setProjectColorCompleted = useProjectsStore((s) => s.setProjectColorCompleted);
+  const posterRef = useRef<ViewShot>(null);
+  const [exporting, setExporting] = useState(false);
 
   if (!project) {
     return (
@@ -55,6 +62,42 @@ export default function ProjectDetailPage() {
     await setProjectColorCompleted({ projectId: project.id, colorId, isCompleted: next });
   }
 
+  async function exportPoster() {
+    if (!project) return;
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const uri = await posterRef.current?.capture?.();
+      if (!uri) {
+        Alert.alert("导出失败", "未能生成海报图片。");
+        return;
+      }
+
+      // iOS（尤其是模拟器）对 tmp/ReactNative 目录的 file provider 解析不稳定；
+      // 复制到 cacheDirectory 后再分享更稳。
+      const base = FileSystem.cacheDirectory;
+      if (!base) {
+        Alert.alert("导出失败", "无法获取缓存目录（cacheDirectory）。");
+        return;
+      }
+      const outUri = `${base}colorpark-poster-${Date.now()}.png`;
+      await FileSystem.copyAsync({ from: uri, to: outUri });
+
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert("导出完成", `已生成海报：\n${outUri}`);
+        return;
+      }
+      await Sharing.shareAsync(outUri, {
+        mimeType: "image/png",
+        dialogTitle: "导出海报",
+      });
+    } catch (e: any) {
+      Alert.alert("导出失败", String(e?.message ?? e));
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Card>
@@ -75,6 +118,21 @@ export default function ProjectDetailPage() {
 
         <View style={{ height: 12 }} />
         <ColorSwatchRow colors={project.colors} />
+      </Card>
+
+      <Card>
+        <Text style={styles.sectionTitle}>导出海报</Text>
+        <Text style={styles.sectionHint}>
+          一键生成包含灵感图、色板与采集照片的海报图片。
+        </Text>
+        <View style={{ height: 12 }} />
+        <Pressable
+          onPress={exportPoster}
+          disabled={exporting}
+          style={[styles.exportButton, exporting ? styles.exportButtonDisabled : null]}
+        >
+          <Text style={styles.exportButtonText}>{exporting ? "导出中…" : "导出海报"}</Text>
+        </Pressable>
       </Card>
 
       <Card>
@@ -165,6 +223,13 @@ export default function ProjectDetailPage() {
             })}
         </View>
       </Card>
+
+      {/* 隐藏渲染的海报内容，仅用于截图导出 */}
+      <View style={styles.posterHidden} pointerEvents="none">
+        <ViewShot ref={posterRef} options={{ format: "png", quality: 1, result: "tmpfile" }}>
+          <ProjectPoster project={project} />
+        </ViewShot>
+      </View>
     </ScrollView>
   );
 }
@@ -220,6 +285,28 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: "#6B7280",
     fontWeight: "600",
+  },
+  exportButton: {
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: "center",
+    backgroundColor: "#111827",
+  },
+  exportButtonDisabled: {
+    opacity: 0.6,
+  },
+  exportButtonText: {
+    color: "#FFFFFF",
+    fontWeight: "900",
+    fontSize: 14,
+  },
+  posterHidden: {
+    position: "absolute",
+    left: -9999,
+    top: 0,
+    width: 1080,
+    height: 1920,
+    opacity: 0,
   },
   colorCard: {
     borderRadius: 18,
