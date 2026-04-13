@@ -5,6 +5,7 @@ import type { PersistedProjectsStateV1 } from "../types/storage";
 import { newId } from "../utils/ids";
 import { storageGetJson, storageSetJson } from "../utils/storage";
 import { computeProjectStatus, sanitizeProject, sortColors } from "../features/projects/model";
+import { LIMITS } from "../constants/limits";
 
 type ProjectsState = {
   hydrated: boolean;
@@ -23,6 +24,21 @@ type ProjectsState = {
     colorId: string,
     direction: "up" | "down"
   ) => Promise<void>;
+  addProjectColorPhoto: (input: {
+    projectId: string;
+    colorId: string;
+    uri: string;
+  }) => Promise<void>;
+  removeProjectColorPhoto: (input: {
+    projectId: string;
+    colorId: string;
+    photoId: string;
+  }) => Promise<void>;
+  setProjectColorCompleted: (input: {
+    projectId: string;
+    colorId: string;
+    isCompleted: boolean;
+  }) => Promise<void>;
 };
 
 function emptyPersisted(): PersistedProjectsStateV1 {
@@ -156,6 +172,108 @@ export const useProjectsStore = create<ProjectsState>((set, get) => ({
         ...project,
         colors: nextColors,
         updatedAt: Date.now(),
+      };
+
+      const status = computeProjectStatus(nextProject);
+      const finalProject: Project = { ...nextProject, ...status };
+
+      const next = {
+        ...prev,
+        projectsById: { ...prev.projectsById, [projectId]: finalProject },
+      };
+      void persist(next);
+      return next;
+    });
+  },
+
+  addProjectColorPhoto: async ({ projectId, colorId, uri }) => {
+    set((prev) => {
+      const project = prev.projectsById[projectId];
+      if (!project) return prev;
+      const colors = sortColors(project.colors);
+      const idx = colors.findIndex((c) => c.id === colorId);
+      if (idx < 0) return prev;
+
+      const target = colors[idx];
+      if (target.photos.length >= LIMITS.colorPhotosMax) return prev;
+
+      const now = Date.now();
+      const nextPhotos = [
+        { id: newId(), uri, createdAt: now },
+        ...target.photos,
+      ].slice(0, LIMITS.colorPhotosMax);
+
+      const nextColors = colors.map((c) =>
+        c.id === colorId ? { ...c, photos: nextPhotos } : c
+      );
+
+      const nextProject: Project = {
+        ...project,
+        colors: nextColors,
+        updatedAt: now,
+      };
+
+      const status = computeProjectStatus(nextProject);
+      const finalProject: Project = { ...nextProject, ...status };
+
+      const next = {
+        ...prev,
+        projectsById: { ...prev.projectsById, [projectId]: finalProject },
+      };
+      void persist(next);
+      return next;
+    });
+  },
+
+  removeProjectColorPhoto: async ({ projectId, colorId, photoId }) => {
+    set((prev) => {
+      const project = prev.projectsById[projectId];
+      if (!project) return prev;
+
+      const nextColors = project.colors.map((c) => {
+        if (c.id !== colorId) return c;
+        const nextPhotos = c.photos.filter((p) => p.id !== photoId);
+        return { ...c, photos: nextPhotos };
+      });
+
+      const now = Date.now();
+      const nextProject: Project = {
+        ...project,
+        colors: nextColors,
+        updatedAt: now,
+      };
+
+      const status = computeProjectStatus(nextProject);
+      const finalProject: Project = { ...nextProject, ...status };
+
+      const next = {
+        ...prev,
+        projectsById: { ...prev.projectsById, [projectId]: finalProject },
+      };
+      void persist(next);
+      return next;
+    });
+  },
+
+  setProjectColorCompleted: async ({ projectId, colorId, isCompleted }) => {
+    set((prev) => {
+      const project = prev.projectsById[projectId];
+      if (!project) return prev;
+
+      const now = Date.now();
+      const nextColors = project.colors.map((c) => {
+        if (c.id !== colorId) return c;
+        return {
+          ...c,
+          isCompleted,
+          completedAt: isCompleted ? c.completedAt ?? now : undefined,
+        };
+      });
+
+      const nextProject: Project = {
+        ...project,
+        colors: nextColors,
+        updatedAt: now,
       };
 
       const status = computeProjectStatus(nextProject);
